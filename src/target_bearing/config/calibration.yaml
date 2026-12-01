@@ -1,0 +1,10 @@
+# 标定 launch 专用配置（不是 ROS 节点参数文件）。修改后重新启动 launch。
+board_size: "11x8"             # 棋盘格内部角点数；对应 12×9 个黑白方格
+square_m: 0.01                 # 相邻内角点间距，米；10 mm = 0.01 m
+camera_name: target_camera     # 保存到标定文件中的相机名称
+image_topic: /camera/image_raw # sensor_msgs/msg/Image；launch 同时设置采集端和标定端
+queue_size: 1                 # 标定只保留最新图像，避免高帧率导致积压
+k_coefficients: 3             # pinhole 模型：估计 k1,k2,k3，加上 p1,p2 共五个畸变系数
+startup_delay_s: 5.0          # 先启动相机，等待 DDS 发现发布者后标定工具才能选对 QoS
+# 采集设备、原始分辨率、帧率、曝光等沿用 target.yaml 的 target_camera 段。
+# 务必使用最终运行时的相机模式标定；改变裁剪/宽高比后不能直接沿用内参。

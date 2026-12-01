@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Target ROS HDMI
+Exec=/bin/bash /home/orangepi/sky-ros2/deploy/start-ros-desktop.sh
+Terminal=false
+X-GNOME-Autostart-enabled=true

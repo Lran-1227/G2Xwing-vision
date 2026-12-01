@@ -1,0 +1,141 @@
+# 所有参数启动时读取；修改后重启 launch。角度输出单位为弧度，OSD 才换成度。
+# 这里只做视觉测角和显示，没有速度、飞行控制、解锁或飞控指令。
+target_bearing:
+  ros__parameters:
+    use_sim_time: true                       # 仿真(Gazebo)下用仿真时间；接真实相机时改为 false
+    topics:
+      image: /world/default/model/x500_mono_cam_0/link/camera_link/sensor/camera/image                # sensor_msgs/msg/Image，推荐 bgr8
+      camera_info: /camera/camera_info         # sensor_msgs/msg/CameraInfo，可选
+      attitude: /aircraft/attitude_ned         # geometry_msgs/msg/QuaternionStamped
+      bearings: /target/bearings              # target_bearing/msg/Target
+      annotated: /target/annotated            # 标注图像，分辨率为 processing.width 对应尺寸
+    geometry:
+      ned_frame: aircraft_ned                 # 输出：原点随飞机平移，坐标轴始终北、东、地
+      attitude_frame: ned                     # 输入姿态 header.frame_id 必须匹配；空字符串取消检查
+      # q 必须把机体 FRD 向量旋转到 NED。ROS 消息字段 x,y,z,w，不能直接照搬 PX4 数组 w,x,y,z！
+      # 下列矩阵是 R_body_camera，行优先 3×3，v_body = R * v_camera。
+      # 相机 x=图像右，y=图像下，z=光轴；机体 x=前，y=右，z=下。
+      # 当前安装：光轴朝机体 -z，图像右朝机体 +y，图像下朝机体 +x。
+      R_body_camera: [0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, -1.0]
+      yaw_epsilon: 0.00001                    # 单位视线水平分量不超过此值：yaw=0，yaw_valid=false（竖直方向占位）
+    calibration:
+      use_camera_info: false                # 收到 CameraInfo 优先使用；无消息时使用下面参数
+      confirmed: true                        # 已写入 Gazebo x500_mono_cam_0 1280×960 内参（理想针孔，无畸变）
+      width: 1280                            # 下面内参对应的原始采集宽度
+      height: 960                            # 只允许同宽高比等比缩放，不支持裁剪后直接沿用
+      intrinsics: [1171.512142, 1171.512142, 640.0, 480.0] # [fx,fy,cx,cy]，原始 camera matrix，像素
+      distortion: [0.0, 0.0, 0.0, 0.0, 0.0] # [k1,k2,p1,p2,k3]；Gazebo 理想针孔无畸变
+    processing:
+      width: 352                             # 处理宽度；保持比例，只缩小不放大；所有检测像素阈值基于此尺寸
+      opencv_threads: 2                      # OpenCV 内部线程数；过多线程可能争用 CPU
+      annotated_fps: 30.0                    # 标注图像发布上限；测角每个处理帧都发布，不受此值限制
+    overlay:
+      locked_only: true                     # 只画 confirmed=true 且 detected/predicted 其一为真的目标框；实测绿、预测橙，不画其他候选/编号
+      show_centroid: true                   # 显示锁定轨迹滤波/预测中心的十字，该中心用于测角、不作为消息字段发送
+      show_fps: true                        # 显示实际识别处理 FPS，不是相机采集/HDMI 刷新率
+      fps_update_ms: 500.0                   # FPS 统计更新窗口，毫秒；启动后首个窗口完成前为 0
+      show_status: false                    # 不在图像上画缺姿态等状态文字；ROS 有效标志与节点日志仍正常输出
+      zero_attitude_preview: true           # 缺姿态时仅图像按 roll/pitch/yaw=0 估算角度；须有有效标定，ROS 角度仍无效
+    sync:
+      attitude_tolerance_ms: 50.0             # 插值两端距图像的最大时间差；端点外只允许此范围内最近姿态
+      wait_for_attitude_ms: 0                 # 0=不额外等待；可设5~15等晚到姿态以提高插值机会，但会增加延迟
+      max_image_age_ms: 200.0                 # 超龄/零时间戳图像输出无效状态，不使用旧帧测角
+    tracking:
+      reset_gap_ms: 250.0                     # 图像中断或时间倒退后清空跟踪关联
+      kalman_enabled: true                    # 恒速卡尔曼滤波：平滑选中质心、预测关联位置，关闭后恢复原始质心且不补帧
+      measurement_std_pixels: 2.0             # 质心测量噪声标准差（处理像素）；增大更平滑但更滞后
+      acceleration_std_pixels_s2: 1200.0       # 模型加速度噪声标准差（处理像素/秒²）；增大更快跟随运动但平滑较弱
+      initial_velocity_std_pixels_s: 200.0    # 初始速度不确定度（处理像素/秒）；越大越快学习初始运动速度
+      reset_distance_pixels: 40.0             # 实测与预测相差超过此处理像素数时重置滤波并重新确认，避免拖着旧位置
+      prediction_max_frames: 24               # 最多补24帧，按120FPS覆盖200ms；0=只平滑不补帧；预测不累计确认次数
+      prediction_max_ms: 200.0                # 距上次真实匹配的最大毫秒数，与帧数限制同时生效；低帧率时需相应提高
+    detector:
+      color_edges: true                      # 多通道 Canny，支持等亮度但不同颜色的气球
+      edge_low: 25.0                         # Canny 低阈值；降低可见弱边缘，也更易受噪点影响
+      edge_high: 60.0                        # Canny 高阈值，必须大于低阈值
+      min_contrast: 16.0                     # 前景像素与局部天空的最大 BGR 通道差至少为此值；提高可排除弱色差
+      min_area: 64.0                         # 最小前景像素面积（孔洞不计），基于处理分辨率
+      max_area_fraction: 0.90                # 允许近距离大球占画面比例
+      # 默认天空背景、细绳不可见；不再要求目标接近圆形或凸形。
+      min_solidity: 0.0                      # 0=关闭实心度筛选；可手动恢复，异形/带孔洞目标不建议开
+      min_circularity: 0.0                   # 0=关闭圆度筛选
+      max_aspect: 6.0                        # 最小旋转外接矩形长边/短边上限，超过 6:1 排除；与朝向无关，0=关闭
+      min_score: 0.45                        # 局部对比度与边界证据综合门槛，非概率；提高要求目标更明显
+      min_edge_support: 0.35                 # 至少 35% 前景边界附近有 Canny 边缘；提高要求轮廓更清楚
+      contrast_scale: 60.0                   # 平均前景/背景色差达到此值时，对比度得分饱和
+      contrast_weight: 0.65                  # 对比度评分权重；余下 1-该值为边界证据权重
+      # 蓝天是背景先验，局部背景颜色仍自适应；不直接删除所有蓝色，保留与天空有明显色差的蓝色气球。
+      sky_scene_gate: false                 # 默认关闭强制天空场景门槛；非天空背景也可检测，保留蓝天像素过滤和云抑制
+      # 以下 scene_* 参数仅 sky_scene_gate=true 时启用，当前全部不参与筛选。
+      scene_min_blue_fraction: 0.05         # 整幅画面至少 5% 蓝色天空；仅 sky_scene_gate=true 时生效
+      scene_border_fraction: 0.10           # 外围带宽=图像短边的 10%，范围 (0,0.5)，避免中央蓝物体冒充天空
+      scene_min_border_blue_fraction: 0.05  # 外围带中至少 5% 蓝色；提高可更严格限制非天空场景
+      scene_min_border_sky_fraction: 0.75   # 外围带中蓝色或云状白灰色合计至少 75%，允许部分云层覆盖
+      scene_min_local_sky_fraction: 0.70    # 候选周围背景环中，蓝色或云状白灰色合计至少 70%
+      sky_prior_enabled: true               # 蓝天相似像素抑制；与 sky_scene_gate 独立，关闭它不会关闭场景门槛
+      sky_h_min: 85.0                       # OpenCV HSV H 下限，范围 0~179（角度的一半）
+      sky_h_max: 130.0                      # H 上限，覆盖青蓝到深蓝；不跨越 H=0
+      sky_s_min: 25.0                       # S 下限，范围 0~255；兼容低饱和浅蓝天
+      sky_v_min: 35.0                       # V 下限，范围 0~255；兼容深蓝天，无亮度上限
+      sky_color_tolerance: 32.0             # 蓝色像素与局部背景最大 BGR 色差小于此值时视作天空；越高越易漏蓝色球
+      # 亮且低饱和的候选可能是云，也可能是白球：增加边缘锐利度要求，不一律删除白/灰色。
+      cloud_filter_enabled: true            # 云状候选的额外锐利边界筛选开关
+      cloud_s_max: 65.0                     # 云状像素 HSV 饱和度上限 0~255
+      cloud_v_min: 100.0                    # 云状像素 HSV 亮度下限 0~255；降低也会严格筛选较暗灰球
+      cloud_fraction: 0.65                  # 前景或外接框中云状像素占比达到此值才加筛选；兼顾云的蓝色细边（0,1]
+      cloud_blur_sigma: 1.5                 # 额外高斯模糊尺度，单位为处理图像像素，范围 (0,5]
+      cloud_min_sharpness: 0.25             # 额外模糊后梯度下降比例至少 25%；范围 [0,1)，越大越严格（易漏模糊白球）
+      cloud_min_edge_support: 0.60          # 至少 60% 前景边界附近满足锐利度；模糊白球漏检时可适度降低
+      # 所有候选提取完毕后统一去重，再进行锁定和消息输出；不合并掩膜、不改变保留目标的质心。
+      suppress_duplicates: true             # 开启重叠框、内嵌小框和外侧相似碎片抑制
+      duplicate_iou: 0.30                    # 两框交并比达到此值视为重复，优先保留面积较大的框
+      duplicate_containment: 0.60            # 小框被大框覆盖至少 60% 时排除；也用于外侧扩展区域覆盖率
+      fragment_area_ratio: 0.15              # 外侧碎片框面积至多为大框的 15%；0=关闭外侧碎片筛选
+      fragment_margin_pixels: 10.0           # 大框向外扩展的范围，单位为处理图像像素；增大会更容易误删邻近小目标
+      fragment_color_distance: 35.0          # 外侧碎片与大目标平均颜色的最大 BGR 通道差上限；仅同色近邻小框会被排除
+      rope_open_kernel: 1    # 1=关闭闭运算, 3/5/7 等正奇数可扩充细结构
+      close_kernel: 11                # 1=关闭开运算，保留细长分支；3/5/7 等正奇数可恢复去细结构
+      confirm_frames: 3                     # 选中目标连续匹配帧数，达到后 confirmed=true
+      gate_pixels: 85.0                      # 质心关联距离门槛，另加上个目标框对角线的1/4
+      size_ratio_min: 0.30                   # 本帧/上帧等效直径下限，允许异形目标转动导致面积变化
+      size_ratio_max: 3.0                    # 本帧/上帧等效直径上限
+      association_size_weight: 0.25          # 匹配时尺寸变化代价权重；越大越偏好大小相近
+      association_color_weight: 0.75         # 前景平均 BGR 颜色变化代价权重；无需固定气球颜色
+      association_overlap_weight: 0.35       # 外接框不重叠代价权重；位置距离始终参与匹配
+      max_missed: 3                          # 仅关闭卡尔曼时使用：内部保留关联的漏检帧数；开启时由 prediction_max_* 限制
+      track_clipped: true                    # 已锁定目标允许截断轮廓，不从画面边缘新锁定
+      selection_center_weight: 0.25          # 初选时靠近中心的偏好
+      selection_size_weight: 0.15            # 初选时大目标偏好
+      # 以前景面积质心作为卡尔曼测量，不调整质心落在孔洞/天空里的情况；测角使用滤波/短时预测中心。
+
+target_camera:
+  ros__parameters:
+    device: /dev/video0                       # 可选 USB 采集节点；已有上游图像时不启动
+    topic: /camera/image_raw
+    frame_id: camera_optical
+    width: 352                               # 必须是相机原生支持的采集尺寸
+    height: 288
+    fps: 120.0                               # 请求帧率；日志同时报告真实发布帧率
+    fourcc: YUYV                             # 支持 YUYV/MJPG；高分辨率 MJPG 可减少 USB 带宽
+    buffers: 2                               # V4L2 缓冲数；1 在本相机上可能降低帧率
+    manual_exposure: true
+    exposure_absolute: 60                    # V4L2 100 微秒单位，60=6ms；120FPS 曝光需小于8.33ms
+    gain: -1                                 # -1 保持当前增益；提高增益会增加噪点
+    timestamp_offset_ms: 0.0                 # 图像读完时主机时间 + 此偏移；校验端到端延迟后通常填负数
+    opencv_threads: 2
+
+target_hdmi:
+  ros__parameters:
+    use_sim_time: true                       # 仿真(Gazebo)下用仿真时间；接真实相机时改为 false
+    topic: /target/annotated                 # 可订阅任意 sensor_msgs/msg/Image
+    width: 800                               # 显示画布宽（fullscreen=false 时窗口按此尺寸打开，可手动缩放）
+    height: 600
+    fullscreen: false                        # 开发/仿真用普通可缩放窗口；上板 HDMI 输出时改回 true
+    fit_screen: true                         # 仅 fullscreen=true 时生效：按桌面实际尺寸铺满
+    margin: 20                               # 防模拟转换器裁边，画布四周留黑，像素
+    fps: 30.0                                # HDMI 窗口刷新频率；与检测帧率独立
+    stale_seconds: 0.5                       # 超时黑屏并提示等待新图，不一直显示旧目标
+    output: HDMI-1                           # xrandr 显示接口名
+    mode: ""                                 # 空=不切分辨率；例 "800x600"，必须是 xrandr 支持的模式
+    rate: ""                                 # 空=默认；例 "60"，需配合 mode
+    opencv_threads: 1

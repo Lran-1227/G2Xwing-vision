@@ -1,0 +1,16 @@
+[Unit]
+Description=Target ROS 2 C++ vision and HDMI
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/bin/bash %h/sky-ros2/deploy/run-ros.sh
+Restart=always
+RestartSec=3
+TimeoutStopSec=10
+StandardOutput=append:%h/sky-ros2/runtime.log
+StandardError=append:%h/sky-ros2/runtime.log
+
+[Install]
+WantedBy=graphical-session.target

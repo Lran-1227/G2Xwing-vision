@@ -1,0 +1,9 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>target_hdmi</name><version>0.1.0</version>
+  <description>ROS image display on HDMI with latest-frame delivery</description>
+  <maintainer email="team@example.com">Target team</maintainer><license>MIT</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend><depend>sensor_msgs</depend><depend>cv_bridge</depend><depend>libopencv-dev</depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>
